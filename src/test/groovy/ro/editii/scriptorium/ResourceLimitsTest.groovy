@@ -38,6 +38,7 @@ class ResourceLimitsTest {
     @Test
     void theLimitsAreTheseAndNoOthers() {
         assertEquals(100, ResourceLimits.CATALOG_PAGE_SIZE_MAX)
+        assertEquals(100, ResourceLimits.DIV_LIST_PAGE_SIZE_MAX)
         assertEquals(500, ResourceLimits.SEARCH_RESULTS_MAX)
         assertEquals(2000, ResourceLimits.DIV_PAGE_SIZE_MAX)
         assertEquals(50_000, ResourceLimits.GREP_PARAGRAPHS_SCANNED_MAX)

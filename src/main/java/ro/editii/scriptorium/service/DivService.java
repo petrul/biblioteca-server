@@ -19,6 +19,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.data.rest.webmvc.ResourceNotFoundException;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Propagation;
 import org.w3c.dom.Node;
 import ro.editii.scriptorium.Util;
 import ro.editii.scriptorium.cache.CacheConf;
@@ -65,12 +66,7 @@ public class DivService {
         return this.teiDivRepository.findOperaForAuthorStrId(authorStrid);
     }
 
-    /**
-     * this method is doubly cached. once by a manual lookup inside
-     * a {@link DiskCache} and secondly, using the spring @Cacheable
-     * annotation.
-     */
-    @Cacheable("toc")
+    /** Loads the TOC from the serialized disk cache, building it once per work on a cold miss. */
     @Transactional
     public Toc getToc(long opId) {
         final Object cached = this.cacheToc.getAt(opId);
@@ -132,21 +128,24 @@ public class DivService {
         return new MissingTocs(missing, opera.size());
     }
 
-    /** Forgets a work's TOC, on disk and in memory (its work was reimported or removed). */
+    /** Forgets a work's TOC on disk (its work was reimported or removed). */
     public void forgetToc(long opId) {
         this.cacheToc.remove(opId);
-        final var cache = this.cacheManager.getCache("toc");
-        if (cache != null) cache.evict(opId);
     }
 
     private final ConcurrentHashMap<Long, CompletableFuture<Toc>> tocBuilds = new ConcurrentHashMap<>();
 
     /**
-     * this method is doubly cached. once by a manual lookup inside
-     * a {@link DiskCache} and secondly, using the spring @Cacheable
-     * annotation.
+     * A parsed node is a potentially very large DOM subtree.  Keep it in the
+     * serialized disk cache, not a process-wide Caffeine cache: the latter
+     * retained thousands of full trees and eventually exhausted the JVM heap.
+     *
+     * XML parsing and DOM copying are also deliberately outside the caller's
+     * database transaction.  A crawler can take seconds to parse a large TEI
+     * file; holding a Hikari connection for that whole time starves unrelated
+     * API requests.
      */
-    @Cacheable("node")
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public Node getNode(TeiElem elem) {
         elem.setTeiRepo(this.teiRepo);
         final Integer uniqueId = elem.hashCode();
@@ -155,10 +154,31 @@ public class DivService {
         if (cached != null)
             return (Node) cached;
 
-        final Node resp = elem.getNode();
-        this.cacheNode.putAt(uniqueId, resp);
-        return resp;
+        // Avoid parsing/copying the same large division concurrently when a
+        // cold cache is hit by several crawler or reader requests at once.
+        final CompletableFuture<Node> mine = new CompletableFuture<>();
+        final CompletableFuture<Node> inFlight = this.nodeBuilds.putIfAbsent(uniqueId, mine);
+        if (inFlight != null)
+            return inFlight.join();
+        try {
+            final Object raced = this.cacheNode.getAt(uniqueId);
+            if (raced != null) {
+                mine.complete((Node) raced);
+                return (Node) raced;
+            }
+            final Node resp = elem.getNode();
+            this.cacheNode.putAt(uniqueId, resp);
+            mine.complete(resp);
+            return resp;
+        } catch (RuntimeException | Error error) {
+            mine.completeExceptionally(error);
+            throw error;
+        } finally {
+            this.nodeBuilds.remove(uniqueId, mine);
+        }
     }
+
+    private final ConcurrentHashMap<Integer, CompletableFuture<Node>> nodeBuilds = new ConcurrentHashMap<>();
 
     /**
      * @param path of the form /author/opus/div1/div2 ...

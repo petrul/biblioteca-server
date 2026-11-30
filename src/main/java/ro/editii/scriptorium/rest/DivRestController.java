@@ -326,7 +326,9 @@ public class DivRestController {
             UriComponentsBuilder uriComponentsBuilder
     ) {
         // if no path selector was given, retrieve a paged list of all teidivs
-        return getAllDivs(page, size, uriComponentsBuilder);
+        return getAllDivs(ResourceLimits.pageIndex(page),
+                ResourceLimits.pageSize(size, ResourceLimits.DIV_LIST_PAGE_SIZE_MAX),
+                uriComponentsBuilder);
     }
 
     private List<TeiDivDto> getAllDivs(int page, int size, UriComponentsBuilder uriComponentsBuilder) {

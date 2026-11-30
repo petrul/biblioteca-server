@@ -56,7 +56,7 @@ public class TeiDiv extends TeiElem {
     String coverUrl;
 
     @JsonIgnore
-    @OneToOne(mappedBy = "teiDiv", fetch = FetchType.EAGER)
+    @OneToOne(mappedBy = "teiDiv", fetch = FetchType.LAZY)
     TeiOpus opusMetadata;
 
     @Override

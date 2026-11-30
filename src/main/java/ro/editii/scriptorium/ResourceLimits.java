@@ -18,6 +18,9 @@ public final class ResourceLimits {
     /** Works catalog and authors catalog pages (GET /api/works, /api/authors/page). */
     public static final int CATALOG_PAGE_SIZE_MAX = 100;
 
+    /** Raw all-division listing (GET /api/divs/); never materialize an unbounded page. */
+    public static final int DIV_LIST_PAGE_SIZE_MAX = 100;
+
     /**
      * Results of any one search (GET /api/search/{authors,divHeads,grep,lucene,vector}).
      * The reader asks for max(50, page * pageSize + 1), growing as one pages
