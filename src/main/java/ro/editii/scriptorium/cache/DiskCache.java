@@ -47,6 +47,9 @@ public class DiskCache {
         } catch (IOException  e) {
             if (tmp != null) tmp.delete();
             throw new RuntimeException(e);
+        } catch (RuntimeException | Error e) {  // e.g. a StackOverflowError serializing a deep DOM
+            if (tmp != null) tmp.delete();
+            throw e;
         }
     }
 

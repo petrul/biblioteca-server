@@ -93,9 +93,18 @@ public class NodeCache {
         return DomTool.deepCopy(node);
     }
 
-    /** Stores the subtree; the caller keeps using {@code node}, the memory tier keeps a copy. */
+    /**
+     * Stores the subtree; the caller keeps using {@code node}, the memory tier keeps a copy.
+     * A subtree too deep to serialize on this thread's stack is not cached at all (the
+     * request it was parsed for still gets it): it is parsed again when asked for.
+     */
     public void put(String key, Node node) {
-        this.disk.putAt(key, node);
+        try {
+            this.disk.putAt(key, node);
+        } catch (StackOverflowError tooDeep) {
+            log.warn("node cache: entry {} is too deep to serialize, not cached", key);
+            return;
+        }
         this.remember(key, DomTool.deepCopy(node));
     }
 

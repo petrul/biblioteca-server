@@ -78,6 +78,19 @@ class NodeCacheTest {
     }
 
     @Test
+    void anEntryTooDeepToWriteIsNotCachedAndTheRequestStillGetsItsTree() {
+        def tooDeep = new DiskCache(dir.toFile()) {
+            @Override
+            void putAt(Object key, Object value) { throw new StackOverflowError() }
+        }
+        def c = new NodeCache(tooDeep, 1)
+        def key = NodeCache.key(div(1L, 'f.xml', '/div[1]'))
+        c.put(key, paragraph('Text'))  // no exception: the request still gets its tree
+        assertNull(c.get(key))
+        assertEquals(0L, c.memoryWeight())
+    }
+
+    @Test
     void forgettingAFileRemovesItsSubtreesOnlyOnDiskAndInMemory() {
         def c = cache()
         def mine = NodeCache.key(div(1L, 'reimported.xml', '/div[1]'))
