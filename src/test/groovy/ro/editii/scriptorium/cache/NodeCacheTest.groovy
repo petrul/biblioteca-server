@@ -69,6 +69,15 @@ class NodeCacheTest {
     }
 
     @Test
+    void anEntryTooDeepToReadBackIsAMissNotAFailedRequest() {
+        def tooDeep = new DiskCache(dir.toFile()) {
+            @Override
+            Object getAt(Object key) { throw new StackOverflowError() }
+        }
+        assertNull(new NodeCache(tooDeep, 1).get(NodeCache.key(div(1L, 'f.xml', '/div[1]'))))
+    }
+
+    @Test
     void forgettingAFileRemovesItsSubtreesOnlyOnDiskAndInMemory() {
         def c = cache()
         def mine = NodeCache.key(div(1L, 'reimported.xml', '/div[1]'))

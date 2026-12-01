@@ -19,7 +19,8 @@ import java.util.HexFormat;
  * Parsed XML subtrees of divisions (DivService.getNode): a small memory tier
  * bounded in bytes in front of the serialized disk cache.
  *
- * The memory tier is weighed by each entry's serialized size, so its budget
+ * The memory tier is weighed by each entry's estimated heap size (twice its
+ * serialized size), so its budget
  * holds whatever mix of small chapters and whole works the readers ask for -
  * a count bound (the old 5,000-entry Caffeine "node" cache) let a crawler
  * fill the heap with whole-work trees.
@@ -75,7 +76,17 @@ public class NodeCache {
         final Entry inMemory = this.memory.getIfPresent(key);
         if (inMemory != null)
             return copy(inMemory);
-        final Object onDisk = this.disk.getAt(key);
+        final Object onDisk;
+        try {
+            onDisk = this.disk.getAt(key);
+        } catch (StackOverflowError tooDeep) {
+            // Java deserialization recurses along a DOM's sibling links: a whole work's
+            // tree can need more stack than the thread has. A miss, not a failed request:
+            // the caller parses the TEI again.
+            log.warn("node cache: entry {} ({} bytes) is too deep to read back, parsed again",
+                    key, this.disk.sizeOf(key));
+            return null;
+        }
         if (!(onDisk instanceof Node node))
             return null;
         this.remember(key, node);
@@ -106,15 +117,22 @@ public class NodeCache {
         this.memory.invalidateAll();
     }
 
+    /**
+     * In memory a DOM weighs about 1.7 times its serialized size (measured: a 256 MB
+     * budget of serialized sizes kept 426 MB of heap); entries are weighed at twice it,
+     * so the budget is heap.
+     */
+    static final int HEAP_PER_SERIALIZED_BYTE = 2;
+
     private void remember(String key, Node node) {
-        final long size = this.disk.sizeOf(key);
-        // An entry larger than the whole budget would only evict everything else.
-        if (size <= 0 || size > this.memoryBytes / 4)
+        final long weight = this.disk.sizeOf(key) * HEAP_PER_SERIALIZED_BYTE;
+        // An entry larger than a quarter of the budget would only evict everything else.
+        if (weight <= 0 || weight > this.memoryBytes / 4)
             return;
-        this.memory.put(key, new Entry(node, (int) Math.min(size, Integer.MAX_VALUE)));
+        this.memory.put(key, new Entry(node, (int) Math.min(weight, Integer.MAX_VALUE)));
     }
 
-    /** Bytes the memory tier holds now (its entries' serialized sizes). */
+    /** Heap bytes the memory tier holds now, as weighed. */
     public long memoryWeight() {
         this.memory.cleanUp();
         return this.memory.policy().eviction().map(e -> e.weightedSize().orElse(0L)).orElse(0L);
