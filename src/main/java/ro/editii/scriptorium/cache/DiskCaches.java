@@ -18,10 +18,14 @@ public class DiskCaches {
     @Autowired @Qualifier(CacheConf.CACHE_BINARY_OBJECT)
     DiskCache cacheBinaryObject;
 
+    @Autowired(required = false)
+    NodeCache nodeCache;
+
     public void deleteAll() {
         this.cacheToc.delete();
         this.cacheNode.delete();
         this.cacheBinaryObject.delete();
+        if (this.nodeCache != null) this.nodeCache.clearMemory();
     }
 
 }

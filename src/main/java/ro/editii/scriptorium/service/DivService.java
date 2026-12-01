@@ -3,6 +3,7 @@ package ro.editii.scriptorium.service;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import editii.commons.xml.TeiDocument;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
@@ -23,6 +24,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.w3c.dom.Node;
 import ro.editii.scriptorium.Util;
 import ro.editii.scriptorium.cache.CacheConf;
+import ro.editii.scriptorium.cache.NodeCache;
 import ro.editii.scriptorium.cache.DiskCache;
 import ro.editii.scriptorium.dao.TeiDivRepository;
 import ro.editii.scriptorium.dao.TeiFileRepository;
@@ -50,8 +52,8 @@ public class DivService {
     @Autowired @Qualifier(CacheConf.CACHE_TOC)
     DiskCache cacheToc;
 
-    @Autowired @Qualifier(CacheConf.CACHE_NODE)
-    DiskCache cacheNode;
+    @Autowired(required = false)
+    NodeCache nodeCache;
 
     @Autowired @Qualifier(CacheConf.CACHE_BINARY_OBJECT)
     DiskCache cacheBinaryObject;
@@ -136,9 +138,9 @@ public class DivService {
     private final ConcurrentHashMap<Long, CompletableFuture<Toc>> tocBuilds = new ConcurrentHashMap<>();
 
     /**
-     * A parsed node is a potentially very large DOM subtree.  Keep it in the
-     * serialized disk cache, not a process-wide Caffeine cache: the latter
-     * retained thousands of full trees and eventually exhausted the JVM heap.
+     * A parsed node is a potentially very large DOM subtree: NodeCache keeps it
+     * on disk, and in a memory tier bounded in bytes (a count bound - the old
+     * 5,000-entry Caffeine cache - let crawlers fill the heap with whole works).
      *
      * XML parsing and DOM copying are also deliberately outside the caller's
      * database transaction.  A crawler can take seconds to parse a large TEI
@@ -148,37 +150,52 @@ public class DivService {
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public Node getNode(TeiElem elem) {
         elem.setTeiRepo(this.teiRepo);
-        final Integer uniqueId = elem.hashCode();
+        final String key = NodeCache.key(elem);
 
-        final Object cached = this.cacheNode.getAt(uniqueId);
+        final Node cached = this.nodeCache.get(key);
         if (cached != null)
-            return (Node) cached;
+            return cached;
 
         // Avoid parsing/copying the same large division concurrently when a
         // cold cache is hit by several crawler or reader requests at once.
         final CompletableFuture<Node> mine = new CompletableFuture<>();
-        final CompletableFuture<Node> inFlight = this.nodeBuilds.putIfAbsent(uniqueId, mine);
-        if (inFlight != null)
-            return inFlight.join();
+        final CompletableFuture<Node> inFlight = this.nodeBuilds.putIfAbsent(key, mine);
+        if (inFlight != null) {
+            try {
+                inFlight.join();
+            } catch (CompletionException failed) {
+                // the same exception the building request got (a 404 stays a 404)
+                if (failed.getCause() instanceof RuntimeException e) throw e;
+                if (failed.getCause() instanceof Error e) throw e;
+                throw failed;
+            }
+            final Node built = this.nodeCache.get(key);  // a tree of its own
+            return built != null ? built : elem.getNode();
+        }
         try {
-            final Object raced = this.cacheNode.getAt(uniqueId);
+            final Node raced = this.nodeCache.get(key);
             if (raced != null) {
-                mine.complete((Node) raced);
-                return (Node) raced;
+                mine.complete(raced);
+                return raced;
             }
             final Node resp = elem.getNode();
-            this.cacheNode.putAt(uniqueId, resp);
+            this.nodeCache.put(key, resp);
             mine.complete(resp);
             return resp;
         } catch (RuntimeException | Error error) {
             mine.completeExceptionally(error);
             throw error;
         } finally {
-            this.nodeBuilds.remove(uniqueId, mine);
+            this.nodeBuilds.remove(key, mine);
         }
     }
 
-    private final ConcurrentHashMap<Integer, CompletableFuture<Node>> nodeBuilds = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, CompletableFuture<Node>> nodeBuilds = new ConcurrentHashMap<>();
+
+    /** Forgets a TEI file's parsed subtrees, on disk and in memory (it was reimported or removed). */
+    public void forgetNodes(String teiFilename) {
+        if (this.nodeCache != null) this.nodeCache.forgetFile(teiFilename);
+    }
 
     /**
      * @param path of the form /author/opus/div1/div2 ...

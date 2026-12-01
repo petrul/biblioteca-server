@@ -33,7 +33,10 @@ public class CacheConf {
     @Bean(CACHE_NODE)
     public DiskCache cacheNode() {
         final String replacedTilde = Util.replaceTilde(this.cacheDir);
-        return new DiskCache(new File(replacedTilde), "node");
+        // "node-v2": entries keyed by NodeCache.key (stable, per file); "node"
+        // was keyed by a 32-bit hashCode that changed at every reimport, and
+        // is no longer read.
+        return new DiskCache(new File(replacedTilde), "node-v2");
     }
 
     @Bean(CACHE_BINARY_OBJECT)

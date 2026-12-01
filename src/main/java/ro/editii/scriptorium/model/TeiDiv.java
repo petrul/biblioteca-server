@@ -56,7 +56,7 @@ public class TeiDiv extends TeiElem {
     String coverUrl;
 
     @JsonIgnore
-    @OneToOne(mappedBy = "teiDiv", fetch = FetchType.LAZY)
+    @OneToOne(mappedBy = "teiDiv", fetch = FetchType.EAGER) // LAZY loads it with one select per division (N+1, 0.9.19)
     TeiOpus opusMetadata;
 
     @Override

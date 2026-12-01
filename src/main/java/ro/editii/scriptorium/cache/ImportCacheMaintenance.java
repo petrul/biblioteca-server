@@ -21,7 +21,8 @@ import java.util.List;
  *   the path-to-element ids, the works by author/work name, the search hits'
  *   text;
  * - the reimported work's old TOC is deleted (caches keyed by element id
- *   cannot serve the old rows: a reimport creates new ids);
+ *   cannot serve the old rows: a reimport creates new ids), and so are the
+ *   file's parsed subtrees (NodeCache), which would otherwise pile up;
  * - the new work's TOC is built, so its first reader does not wait for it.
  *
  * A failed import changes nothing: its transaction rolled back, the caches
@@ -50,8 +51,27 @@ public class ImportCacheMaintenance {
         });
     }
 
+    /** Once a TEI file's removal has committed: its parsed file and subtrees go too. */
+    public void afterRemovalCommits(String teiFilename) {
+        final Runnable forget = () -> {
+            TeiElem.forgetParsedFile(teiFilename);
+            this.divService.forgetNodes(teiFilename);
+        };
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            forget.run();
+            return;
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                forget.run();
+            }
+        });
+    }
+
     void afterImport(String teiFilename, List<Long> oldOpusIds, List<Long> newOpusIds) {
         TeiElem.forgetParsedFile(teiFilename);
+        this.divService.forgetNodes(teiFilename);  // its old elements' subtrees, on disk and in memory
         for (String name : PATH_KEYED) {
             final var cache = this.cacheManager.getCache(name);
             if (cache != null) cache.clear();

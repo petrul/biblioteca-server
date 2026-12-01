@@ -96,8 +96,10 @@ public class TeiFileDbService {
     public void deleteTeiFile(String teiFilename) {
             final Optional<TeiFile> optionalTeiFile = this.teiFileRepository.getByFilename(teiFilename);
 
-            if (optionalTeiFile.isPresent())
+            if (optionalTeiFile.isPresent()) {
                 this.deleteTeiFile(optionalTeiFile.get());
+                if (this.importCacheMaintenance != null) this.importCacheMaintenance.afterRemovalCommits(teiFilename);
+            }
     }
 
     protected void deleteTeiFile(TeiFile dbTeiFile) {

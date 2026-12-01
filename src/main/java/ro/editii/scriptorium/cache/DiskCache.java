@@ -55,6 +55,21 @@ public class DiskCache {
         new File(this.basedir, key.toString()).delete();
     }
 
+    /** The stored entry's size in bytes, 0 when there is none. */
+    public long sizeOf(Object key) {
+        return new File(this.basedir, key.toString()).length();
+    }
+
+    /** Removes every entry whose key starts with {@code prefix}; returns how many. */
+    public int removeByPrefix(String prefix) {
+        final File[] files = this.basedir.listFiles((dir, name) -> name.startsWith(prefix));
+        int removed = 0;
+        if (files != null)
+            for (File f : files)
+                if (f.delete()) removed++;
+        return removed;
+    }
+
     public boolean has(Object key) {
         final File file = new File(this.basedir, key.toString());
         return file.exists();

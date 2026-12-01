@@ -37,9 +37,11 @@ class CacheSafetyTest {
     }
 
     @Test
-    void opusMetadataDoesNotEagerlyExpandEveryDivisionLoad() {
+    void opusMetadataIsLoadedWithItsDivisionNotOneSelectEach() {
+        // LAZY on this inverse one-to-one made Hibernate load it with one select
+        // per division: a 391-division work took 170 ms by path instead of 35 (0.9.19).
         def field = TeiDiv.getDeclaredField('opusMetadata')
 
-        assertEquals(FetchType.LAZY, field.getAnnotation(jakarta.persistence.OneToOne).fetch())
+        assertEquals(FetchType.EAGER, field.getAnnotation(jakarta.persistence.OneToOne).fetch())
     }
 }
